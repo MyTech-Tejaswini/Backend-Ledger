@@ -1,5 +1,5 @@
 const userModel = require("../models/user.model");
-const sendRegisterEmail = require("../services/email.service");
+const { sendRegisterEmail } = require("../services/email.service");
 const jwt = require("jsonwebtoken");
 
 /**
@@ -49,7 +49,7 @@ async function userLoginController(req, res) {
   if (!user) {
     return res
       .status(401)
-      .status({ success: false, error: "User or password is Invalid" });
+      .json({ success: false, error: "User or password is Invalid" });
   }
 
   const isValidPassword = await user.comparePassword(password);
@@ -57,12 +57,14 @@ async function userLoginController(req, res) {
   if (!isValidPassword) {
     return res
       .status(401)
-      .status({ success: false, error: "User or password is Invalid" });
+      .json({ success: false, error: "User or password is Invalid" });
   }
 
   const token = jwt.sign({ userId: user._id }, process.env.JWT_SECRET, {
     expiresIn: "3d",
   });
+
+  res.cookie("token", token);
 
   res.status(200).json({
     success: true,
