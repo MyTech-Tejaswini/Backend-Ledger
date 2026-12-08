@@ -26,7 +26,7 @@ async function createTransaction(req, res) {
   const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
 
   if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
-    res.status(400).json({
+    return res.status(400).json({
       success: false,
       message: "FromAccount, toAccount, amount, idempotencykey are required",
     });
@@ -110,45 +110,70 @@ async function createTransaction(req, res) {
   /**
    * 5. Create transaction (PENDING)
    */
-  const session = await mongoose.startSession();
-  session.startTransaction();
+  let transaction;
+  try {
+    const session = await mongoose.startSession();
+    session.startTransaction();
 
-  const transaction = await transactionModel.create(
-    {
-      fromAccount,
-      toAccount,
-      amount,
-      idempotencyKey,
-      status: "PENDING",
-    },
-    { session },
-  );
+    [transaction] = await transactionModel.create(
+      [
+        {
+          fromAccount,
+          toAccount,
+          amount,
+          idempotencyKey,
+          status: "PENDING",
+        },
+      ],
+      { session },
+    );
 
-  const debitLedgerEntry = await ledgerModel.create(
-    {
-      account: fromAccount,
-      amount: amount,
-      transaction: transaction._id,
-      type: "DEBIT",
-    },
-    { session },
-  );
-  const creditLedgerEntry = await ledgerModel.create(
-    {
-      account: toAccount,
-      amount: amount,
-      transaction: transaction._id,
-      type: "CREDIT",
-    },
-    { session },
-  );
+    const debitLedgerEntry = await ledgerModel.create(
+      [
+        {
+          account: fromAccount,
+          amount: amount,
+          transaction: transaction._id,
+          type: "DEBIT",
+        },
+      ],
+      { session },
+    );
 
-  transaction.status = "COMPLETED";
-  await transaction.save({ session });
+    await new Promise((resolve) => setTimeout(resolve, 15 * 1000));
 
-  await session.commitTransaction();
-  session.endSession();
+    const creditLedgerEntry = await ledgerModel.create(
+      [
+        {
+          account: toAccount,
+          amount: amount,
+          transaction: transaction._id,
+          type: "CREDIT",
+        },
+      ],
+      { session },
+    );
 
+    await transactionModel.findOneAndUpdate(
+      {
+        _id: transaction._id,
+      },
+      {
+        status: "COMPLETED",
+      },
+      { session },
+    );
+
+    await session.commitTransaction();
+    session.endSession();
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message:
+        "Transaction is Pending due to some issue, please retry after some time",
+      error: error.message,
+    });
+  }
   /**
    * 10. Send email notification
    */
@@ -161,6 +186,7 @@ async function createTransaction(req, res) {
 
   return res.status(201).json({
     message: "Transaction completed successfully",
+    transaction: transaction,
   });
 }
 async function createInitialFundsTransaction(req, res) {
@@ -217,6 +243,7 @@ async function createInitialFundsTransaction(req, res) {
     ],
     { session },
   );
+
   const creditLedgerEntry = await ledgerModel.create(
     [
       {
